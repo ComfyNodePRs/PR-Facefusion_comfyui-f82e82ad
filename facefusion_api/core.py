@@ -259,7 +259,8 @@ class FaceDetectorNode:
 			
 			if not faces:
 				print("No faces detected in image")
-				return ({'faces': [], 'image_tensor': image, 'image_cv2': cv2_image},)
+				# Return serializable data
+				return ({'faces': [], 'image': image, 'num_faces': 0},)
 			
 			# Select faces based on mode
 			selected_faces = []
@@ -283,12 +284,35 @@ class FaceDetectorNode:
 			
 			print(f"Detected {len(faces)} faces, selected {len(selected_faces)} faces")
 			
-			return ({'faces': selected_faces, 'image_tensor': image, 'image_cv2': cv2_image},)
+			# Convert numpy arrays to serializable format and store cv2_image separately
+			serializable_faces = []
+			for face in selected_faces:
+				serializable_face = {
+					'bbox': face['bbox'].tolist() if hasattr(face['bbox'], 'tolist') else face['bbox'],
+					'landmarks': face['landmarks'].tolist() if hasattr(face['landmarks'], 'tolist') else face['landmarks'],
+					'score': float(face['score']),
+					'area': float(face['area'])
+				}
+				if 'embedding' in face and face['embedding'] is not None:
+					serializable_face['embedding'] = face['embedding'].tolist()
+				if 'distance' in face:
+					serializable_face['distance'] = float(face['distance'])
+				serializable_faces.append(serializable_face)
+			
+			# Store cv2_image for internal use but don't serialize it
+			face_data = {
+				'faces': serializable_faces,
+				'image': image,
+				'num_faces': len(selected_faces),
+				'_cv2_image': cv2_image  # Internal use only
+			}
+			
+			return (face_data,)
 		except Exception as e:
 			print(f"Error in face detection: {e}")
 			import traceback
 			traceback.print_exc()
-			return ({'faces': [], 'image_tensor': image, 'image_cv2': None},)
+			return ({'faces': [], 'image': image, 'num_faces': 0},)
 
 
 class AdvancedSwapFaceImage:
@@ -616,7 +640,7 @@ class FaceSwapApplier:
 		"""Apply face swap to specific detected face."""
 		try:
 			# Get target image
-			target_image = target_face_data.get('image_tensor')
+			target_image = target_face_data.get('image')
 			faces = target_face_data.get('faces', [])
 			
 			if not faces:
@@ -644,7 +668,7 @@ class FaceSwapApplier:
 			print(f"Error applying face swap: {e}")
 			import traceback
 			traceback.print_exc()
-			return (target_face_data.get('image_tensor'), target_face_data)
+			return (target_face_data.get('image'), target_face_data)
 
 
 class FaceDataVisualizer:
@@ -684,11 +708,16 @@ class FaceDataVisualizer:
 		
 		try:
 			# Get image and faces
-			image_cv2 = face_data.get('image_cv2')
+			image_tensor = face_data.get('image')
 			faces = face_data.get('faces', [])
 			
-			if image_cv2 is None:
-				return (face_data.get('image_tensor'),)
+			# Convert image to cv2 format
+			if '_cv2_image' in face_data:
+				# Use cached cv2 image if available
+				image_cv2 = face_data['_cv2_image']
+			else:
+				# Convert from tensor
+				image_cv2 = tensor_to_cv2(image_tensor)
 			
 			# Make a copy for drawing
 			vis_image = image_cv2.copy()
@@ -696,14 +725,21 @@ class FaceDataVisualizer:
 			# Draw faces
 			for i, face in enumerate(faces):
 				if draw_bbox and 'bbox' in face:
-					bbox = face['bbox'].astype(int)
+					# Convert from list to numpy array if needed
+					bbox = np.array(face['bbox']) if isinstance(face['bbox'], list) else face['bbox']
+					bbox = bbox.astype(int)
 					cv2.rectangle(vis_image, (bbox[0], bbox[1]), (bbox[2], bbox[3]), (0, 255, 0), 2)
-					# Draw face number
-					cv2.putText(vis_image, f"Face {i}", (bbox[0], bbox[1]-10), 
+					# Draw face number and score
+					label = f"Face {i}"
+					if 'score' in face:
+						label += f" ({face['score']:.2f})"
+					cv2.putText(vis_image, label, (bbox[0], bbox[1]-10), 
 								cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
 				
 				if draw_landmarks and 'landmarks' in face:
-					landmarks = face['landmarks'].astype(int)
+					# Convert from list to numpy array if needed
+					landmarks = np.array(face['landmarks']) if isinstance(face['landmarks'], list) else face['landmarks']
+					landmarks = landmarks.astype(int)
 					for point in landmarks:
 						cv2.circle(vis_image, tuple(point), 2, (0, 0, 255), -1)
 			
@@ -714,4 +750,4 @@ class FaceDataVisualizer:
 			print(f"Error visualizing faces: {e}")
 			import traceback
 			traceback.print_exc()
-			return (face_data.get('image_tensor'),)
+			return (image_tensor,)
