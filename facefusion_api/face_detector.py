@@ -1,9 +1,9 @@
 """
-Local face detection and analysis using ONNX models.
-This module provides face detection without relying on external APIs.
+Local face detection using ONNX models - matches facefusion implementation.
 """
 import os
 from typing import List, Optional, Tuple
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -18,9 +18,8 @@ from .utils import (
 
 
 class FaceDetector:
-    """Face detector using ONNX models."""
+    """Face detector using ONNX models - simplified to match facefusion."""
     
-    # Model download URLs (using InsightFace models)
     MODEL_URLS = {
         'scrfd_2.5g': 'https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/scrfd_2.5g.onnx',
         'arcface_w600k_r50': 'https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/arcface_w600k_r50.onnx',
@@ -31,24 +30,20 @@ class FaceDetector:
         self.recognition_model_name = recognition_model
         self.detector_session = None
         self.recognition_session = None
-        self.detector_input_size = (640, 640)
-        self.recognition_input_size = (112, 112)
+        self.detector_size = (640, 640)
         
     def initialize(self) -> bool:
         """Initialize the detector and recognition models."""
         try:
-            # Ensure models exist
             detector_path = get_model_path(f'{self.detector_model_name}.onnx')
             recognition_path = get_model_path(f'{self.recognition_model_name}.onnx')
             
-            # Download if needed
             if not os.path.exists(detector_path):
                 print(f"Downloading face detector model: {self.detector_model_name}")
                 if not ensure_model_exists(
                     f'{self.detector_model_name}.onnx',
                     self.MODEL_URLS.get(self.detector_model_name)
                 ):
-                    print(f"Failed to download detector model")
                     return False
             
             if not os.path.exists(recognition_path):
@@ -57,10 +52,8 @@ class FaceDetector:
                     f'{self.recognition_model_name}.onnx',
                     self.MODEL_URLS.get(self.recognition_model_name)
                 ):
-                    print(f"Failed to download recognition model")
                     return False
             
-            # Initialize ONNX sessions
             providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
             self.detector_session = ort.InferenceSession(detector_path, providers=providers)
             self.recognition_session = ort.InferenceSession(recognition_path, providers=providers)
@@ -71,42 +64,35 @@ class FaceDetector:
             print(f"Error initializing face detector: {e}")
             return False
     
-    def detect_faces(
-        self,
-        image: VisionFrame,
-        score_threshold: float = 0.5
-    ) -> List[Face]:
-        """Detect faces in an image."""
+    def detect_faces(self, image: VisionFrame, score_threshold: float = 0.5) -> List[Face]:
+        """Detect faces - simplified to match facefusion implementation."""
         if self.detector_session is None:
             if not self.initialize():
-                print("Failed to initialize detector")
                 return []
         
         try:
-            print(f"Detecting faces with threshold {score_threshold}")
-            print(f"Input image shape: {image.shape}")
-            
-            # Prepare input
-            input_image, scale = self._prepare_detection_input(image)
-            print(f"Prepared input shape: {input_image.shape}, scale: {scale}")
+            # Prepare input - matching facefusion's approach
+            detect_frame = self._prepare_detect_frame(image)
+            detect_frame = self._normalize_detect_frame(detect_frame)
             
             # Run detection
-            outputs = self.detector_session.run(None, {self.detector_session.get_inputs()[0].name: input_image})
-            print(f"Got {len(outputs)} outputs from detector")
-            for i, out in enumerate(outputs):
-                print(f"  Output {i} shape: {out.shape}")
+            detection = self.detector_session.run(None, {'input': detect_frame})[0]
             
-            # Parse results
-            faces = self._parse_detection_output(outputs, scale, score_threshold)
-            print(f"Parsed {len(faces)} faces")
+            # Parse results - matching facefusion's approach
+            bboxes, scores, landmarks = self._parse_scrfd_detection(
+                detection, image, score_threshold
+            )
             
-            # Get embeddings for each face
-            for face in faces:
+            # Create face dictionaries
+            faces = []
+            for bbox, score, landmark in zip(bboxes, scores, landmarks):
+                face = create_face_dict(bbox, landmark, score)
+                # Get embedding
                 embedding = self._get_face_embedding(image, face)
                 if embedding is not None:
                     face['embedding'] = embedding
+                faces.append(face)
             
-            print(f"Returning {len(faces)} faces with embeddings")
             return faces
         except Exception as e:
             print(f"Error detecting faces: {e}")
@@ -114,149 +100,145 @@ class FaceDetector:
             traceback.print_exc()
             return []
     
-    def _prepare_detection_input(self, image: VisionFrame) -> Tuple[NDArray, float]:
-        """Prepare image for detection model."""
-        h, w = image.shape[:2]
-        target_h, target_w = self.detector_input_size
+    def _prepare_detect_frame(self, image: VisionFrame) -> VisionFrame:
+        """Prepare image for detection - resize and maintain aspect ratio."""
+        height, width = image.shape[:2]
+        detect_width, detect_height = self.detector_size
         
-        # Calculate scale
-        scale = min(target_h / h, target_w / w)
-        new_h, new_w = int(h * scale), int(w * scale)
+        # Calculate scale to fit within detector_size
+        scale = min(detect_height / height, detect_width / width)
+        new_height = int(height * scale)
+        new_width = int(width * scale)
         
-        # Resize image
-        resized = cv2.resize(image, (new_w, new_h))
+        # Resize
+        if new_height != height or new_width != width:
+            resized = cv2.resize(image, (new_width, new_height), interpolation=cv2.INTER_AREA)
+        else:
+            resized = image.copy()
         
-        # Create padded image
-        padded = np.zeros((target_h, target_w, 3), dtype=np.uint8)
-        padded[:new_h, :new_w] = resized
+        # Create padded frame
+        padded = np.zeros((detect_height, detect_width, 3), dtype=np.uint8)
+        padded[:new_height, :new_width] = resized
         
-        # Normalize and transpose
-        input_image = padded.astype(np.float32)
-        input_image = (input_image - 127.5) / 128.0
-        input_image = np.transpose(input_image, (2, 0, 1))
-        input_image = np.expand_dims(input_image, 0)
-        
-        return input_image, scale
+        return padded
     
-    def _parse_detection_output(
+    def _normalize_detect_frame(self, frame: VisionFrame) -> NDArray:
+        """Normalize frame for detection - match facefusion's [-1, 1] range."""
+        normalized = frame.astype(np.float32)
+        # Normalize to [-1, 1] range (facefusion uses this)
+        normalized = (normalized - 127.5) / 127.5
+        # Transpose to CHW format
+        normalized = np.transpose(normalized, (2, 0, 1))
+        normalized = np.expand_dims(normalized, 0)
+        return normalized
+    
+    def _parse_scrfd_detection(
         self,
-        outputs: List[NDArray],
-        scale: float,
+        detection: List[NDArray],
+        original_image: VisionFrame,
         score_threshold: float
-    ) -> List[Face]:
-        """Parse detection model output."""
-        faces = []
+    ) -> Tuple[List[BoundingBox], List[float], List[FaceLandmark5]]:
+        """Parse SCRFD detection outputs - match facefusion's approach."""
+        bboxes_list = []
+        scores_list = []
+        landmarks_list = []
         
-        try:
-            # SCRFD outputs are complex with multiple stride levels
-            # We need to decode them properly
-            fmc = 3  # number of stride levels
-            feat_stride_fpn = [8, 16, 32]
-            num_anchors = 2
+        feature_strides = [8, 16, 32]
+        feature_map_channel = 3
+        anchor_total = 2
+        
+        orig_height, orig_width = original_image.shape[:2]
+        detect_width, detect_height = self.detector_size
+        
+        # Calculate actual scale used
+        scale = min(detect_height / orig_height, detect_width / orig_width)
+        temp_height = int(orig_height * scale)
+        temp_width = int(orig_width * scale)
+        
+        ratio_height = orig_height / temp_height
+        ratio_width = orig_width / temp_width
+        
+        for idx, feature_stride in enumerate(feature_strides):
+            scores_raw = detection[idx]
+            bbox_raw = detection[idx + feature_map_channel]
+            landmark_raw = detection[idx + feature_map_channel * 2]
             
-            center_cache = {}
-            scores_list = []
-            bboxes_list = []
-            kpss_list = []
+            # Filter by score threshold
+            keep_indices = np.where(scores_raw >= score_threshold)[0]
             
-            input_height, input_width = self.detector_input_size
-            
-            for idx, stride in enumerate(feat_stride_fpn):
+            if len(keep_indices) > 0:
+                stride_height = detect_height // feature_stride
+                stride_width = detect_width // feature_stride
+                
+                # Create anchors - match facefusion's approach
+                anchors = self._create_anchors(feature_stride, anchor_total, stride_height, stride_width)
+                
+                # Scale predictions
+                bbox_preds = bbox_raw[keep_indices] * feature_stride
+                landmark_preds = landmark_raw[keep_indices] * feature_stride
+                
+                # Decode bounding boxes
+                anchor_points = anchors[keep_indices]
+                x1 = anchor_points[:, 0] - bbox_preds[:, 0]
+                y1 = anchor_points[:, 1] - bbox_preds[:, 1]
+                x2 = anchor_points[:, 0] + bbox_preds[:, 2]
+                y2 = anchor_points[:, 1] + bbox_preds[:, 3]
+                
+                # Apply ratio to get original image coordinates
+                bboxes = np.stack([x1 * ratio_width, y1 * ratio_height, 
+                                   x2 * ratio_width, y2 * ratio_height], axis=1)
+                
+                # Decode landmarks
+                landmarks = []
+                for i in range(5):
+                    x = anchor_points[:, 0] + landmark_preds[:, i * 2]
+                    y = anchor_points[:, 1] + landmark_preds[:, i * 2 + 1]
+                    landmarks.append(x * ratio_width)
+                    landmarks.append(y * ratio_height)
+                landmarks = np.stack(landmarks, axis=1).reshape(-1, 5, 2)
+                
                 # Get scores
-                scores = outputs[idx]
-                bbox_preds = outputs[idx + fmc]
-                kps_preds = outputs[idx + fmc * 2] if len(outputs) > idx + fmc * 2 else None
+                scores = scores_raw[keep_indices].flatten()
                 
-                height = input_height // stride
-                width = input_width // stride
-                key = (height, width, stride)
-                
-                if key in center_cache:
-                    anchor_centers = center_cache[key]
-                else:
-                    anchor_centers = np.stack(np.mgrid[:height, :width][::-1], axis=-1).astype(np.float32)
-                    anchor_centers = (anchor_centers * stride).reshape((-1, 2))
-                    
-                    if num_anchors > 1:
-                        anchor_centers = np.stack([anchor_centers] * num_anchors, axis=1).reshape((-1, 2))
-                    center_cache[key] = anchor_centers
-                
-                # Reshape predictions
-                scores = scores.reshape((-1, 1))
-                bbox_preds = bbox_preds.reshape((-1, 4))
-                
-                # Decode bboxes
-                pos_inds = np.where(scores >= score_threshold)[0]
-                bboxes = self._distance2bbox(anchor_centers, bbox_preds)
-                bboxes = bboxes[pos_inds]
-                scores = scores[pos_inds]
-                
-                # Decode keypoints if available
-                kpss = None
-                if kps_preds is not None:
-                    kps_preds = kps_preds.reshape((-1, 10))
-                    kpss = self._distance2kps(anchor_centers, kps_preds)
-                    kpss = kpss[pos_inds]
-                
-                scores_list.append(scores)
                 bboxes_list.append(bboxes)
-                if kpss is not None:
-                    kpss_list.append(kpss)
+                scores_list.append(scores)
+                landmarks_list.extend(landmarks)
+        
+        # Concatenate all levels
+        if len(bboxes_list) > 0:
+            all_bboxes = np.vstack(bboxes_list)
+            all_scores = np.concatenate(scores_list)
+            all_landmarks = landmarks_list
             
-            # Concatenate all levels
-            if len(scores_list) > 0:
-                scores_all = np.vstack(scores_list)
-                bboxes_all = np.vstack(bboxes_list)
-                kpss_all = np.vstack(kpss_list) if len(kpss_list) > 0 else None
-                
-                # Apply NMS
-                keep_indices = self._nms(bboxes_all, scores_all.flatten(), 0.4)
-                
-                for idx in keep_indices:
-                    bbox = bboxes_all[idx] / scale
-                    score = float(scores_all[idx])
-                    kps = kpss_all[idx].reshape(-1, 2) / scale if kpss_all is not None else np.zeros((5, 2))
-                    
-                    face = create_face_dict(bbox, kps, score)
-                    faces.append(face)
+            # Apply NMS
+            keep = self._nms(all_bboxes, all_scores, 0.4)
+            
+            return (
+                [all_bboxes[i] for i in keep],
+                [float(all_scores[i]) for i in keep],
+                [all_landmarks[i] for i in keep]
+            )
         
-        except Exception as e:
-            print(f"Error parsing detection output: {e}")
-            import traceback
-            traceback.print_exc()
-        
-        return faces
+        return [], [], []
     
-    def _distance2bbox(self, points, distance):
-        """Decode bounding boxes from center points and distances."""
-        x1 = points[:, 0] - distance[:, 0]
-        y1 = points[:, 1] - distance[:, 1]
-        x2 = points[:, 0] + distance[:, 2]
-        y2 = points[:, 1] + distance[:, 3]
-        return np.stack([x1, y1, x2, y2], axis=-1)
+    @lru_cache(maxsize=100)
+    def _create_anchors(self, feature_stride: int, anchor_total: int, 
+                        stride_height: int, stride_width: int) -> NDArray:
+        """Create anchor points - match facefusion's approach."""
+        x, y = np.mgrid[:stride_width, :stride_height]
+        anchors = np.stack((y, x), axis=-1)
+        anchors = (anchors * feature_stride).reshape((-1, 2))
+        anchors = np.stack([anchors] * anchor_total, axis=1).reshape((-1, 2))
+        return anchors.astype(np.float32)
     
-    def _distance2kps(self, points, distance):
-        """Decode keypoints from center points and distances."""
-        preds = []
-        for i in range(0, distance.shape[1], 2):
-            px = points[:, 0] + distance[:, i]
-            py = points[:, 1] + distance[:, i + 1]
-            preds.append(px)
-            preds.append(py)
-        return np.stack(preds, axis=-1)
-    
-    def _nms(self, boxes, scores, threshold):
+    def _nms(self, boxes: NDArray, scores: NDArray, threshold: float) -> List[int]:
         """Non-maximum suppression."""
-        x1 = boxes[:, 0]
-        y1 = boxes[:, 1]
-        x2 = boxes[:, 2]
-        y2 = boxes[:, 3]
-        
+        x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
         areas = (x2 - x1 + 1) * (y2 - y1 + 1)
         order = scores.argsort()[::-1]
         
         keep = []
-        while order.size > 0:
+        while len(order) > 0:
             i = order[0]
             keep.append(i)
             
@@ -282,37 +264,33 @@ class FaceDetector:
             return None
         
         try:
-            # Align and crop face
+            # Align face using landmarks
             aligned_face = self._align_face(image, face['landmarks'])
             if aligned_face is None:
                 return None
             
             # Prepare input
-            input_face = cv2.resize(aligned_face, self.recognition_input_size)
+            input_face = cv2.resize(aligned_face, (112, 112))
             input_face = input_face.astype(np.float32)
-            input_face = (input_face - 127.5) / 128.0
+            input_face = (input_face - 127.5) / 127.5
             input_face = np.transpose(input_face, (2, 0, 1))
             input_face = np.expand_dims(input_face, 0)
             
             # Run recognition
-            outputs = self.recognition_session.run(
-                None,
-                {self.recognition_session.get_inputs()[0].name: input_face}
-            )
+            outputs = self.recognition_session.run(None, {'input': input_face})
             
             embedding = outputs[0].flatten()
-            # Normalize embedding
             embedding = embedding / np.linalg.norm(embedding)
             
             return embedding
         except Exception as e:
-            print(f"Error extracting face embedding: {e}")
+            print(f"Error extracting embedding: {e}")
             return None
     
     def _align_face(self, image: VisionFrame, landmarks: FaceLandmark5) -> Optional[VisionFrame]:
         """Align face using landmarks."""
         try:
-            # Reference landmarks for alignment (ArcFace standard)
+            # ArcFace template
             reference_landmarks = np.array([
                 [38.2946, 51.6963],
                 [73.5318, 51.5014],
@@ -321,9 +299,8 @@ class FaceDetector:
                 [70.7299, 92.2041]
             ], dtype=np.float32)
             
-            # Calculate transformation matrix
             matrix = cv2.estimateAffinePartial2D(
-                landmarks,
+                landmarks.astype(np.float32),
                 reference_landmarks,
                 method=cv2.LMEDS
             )[0]
@@ -331,19 +308,13 @@ class FaceDetector:
             if matrix is None:
                 return None
             
-            # Warp face
-            aligned_face = cv2.warpAffine(
-                image,
-                matrix,
-                self.recognition_input_size,
-                flags=cv2.INTER_LINEAR,
-                borderMode=cv2.BORDER_CONSTANT,
-                borderValue=(0, 0, 0)
-            )
+            aligned = cv2.warpAffine(image, matrix, (112, 112),
+                                     flags=cv2.INTER_LINEAR,
+                                     borderMode=cv2.BORDER_CONSTANT,
+                                     borderValue=(0, 0, 0))
             
-            return aligned_face
-        except Exception as e:
-            print(f"Error aligning face: {e}")
+            return aligned
+        except:
             return None
 
 
@@ -378,21 +349,7 @@ def select_faces(
     distance_threshold: float = 0.6,
     score_threshold: float = 0.5
 ) -> List[Face]:
-    """
-    Select faces from target image based on mode.
-    
-    Args:
-        target_image: Target image to detect faces in
-        mode: Selection mode - 'one', 'many', or 'reference'
-        position: Face position for 'one' mode (0-indexed)
-        reference_face: Reference face for 'reference' mode
-        distance_threshold: Maximum distance for face matching
-        score_threshold: Minimum detection score
-    
-    Returns:
-        List of selected faces
-    """
-    # Detect all faces
+    """Select faces from target image based on mode."""
     target_faces = detect_faces(target_image, score_threshold)
     
     if mode == 'many':
@@ -406,4 +363,3 @@ def select_faces(
         return find_matching_faces(reference_face, target_faces, distance_threshold)
     
     return []
-
