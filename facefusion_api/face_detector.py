@@ -79,17 +79,26 @@ class FaceDetector:
         """Detect faces in an image."""
         if self.detector_session is None:
             if not self.initialize():
+                print("Failed to initialize detector")
                 return []
         
         try:
+            print(f"Detecting faces with threshold {score_threshold}")
+            print(f"Input image shape: {image.shape}")
+            
             # Prepare input
             input_image, scale = self._prepare_detection_input(image)
+            print(f"Prepared input shape: {input_image.shape}, scale: {scale}")
             
             # Run detection
             outputs = self.detector_session.run(None, {self.detector_session.get_inputs()[0].name: input_image})
+            print(f"Got {len(outputs)} outputs from detector")
+            for i, out in enumerate(outputs):
+                print(f"  Output {i} shape: {out.shape}")
             
             # Parse results
             faces = self._parse_detection_output(outputs, scale, score_threshold)
+            print(f"Parsed {len(faces)} faces")
             
             # Get embeddings for each face
             for face in faces:
@@ -97,9 +106,12 @@ class FaceDetector:
                 if embedding is not None:
                     face['embedding'] = embedding
             
+            print(f"Returning {len(faces)} faces with embeddings")
             return faces
         except Exception as e:
             print(f"Error detecting faces: {e}")
+            import traceback
+            traceback.print_exc()
             return []
     
     def _prepare_detection_input(self, image: VisionFrame) -> Tuple[NDArray, float]:
@@ -135,27 +147,134 @@ class FaceDetector:
         """Parse detection model output."""
         faces = []
         
-        # SCRFD model outputs: [bboxes, kpss (landmarks), scores]
-        if len(outputs) >= 3:
-            bboxes = outputs[0]
-            landmarks = outputs[1]
-            scores = outputs[2]
+        try:
+            # SCRFD outputs are complex with multiple stride levels
+            # We need to decode them properly
+            fmc = 3  # number of stride levels
+            feat_stride_fpn = [8, 16, 32]
+            num_anchors = 2
             
-            for i in range(bboxes.shape[1]):
-                score = scores[0, i]
-                if score < score_threshold:
-                    continue
+            center_cache = {}
+            scores_list = []
+            bboxes_list = []
+            kpss_list = []
+            
+            input_height, input_width = self.detector_input_size
+            
+            for idx, stride in enumerate(feat_stride_fpn):
+                # Get scores
+                scores = outputs[idx]
+                bbox_preds = outputs[idx + fmc]
+                kps_preds = outputs[idx + fmc * 2] if len(outputs) > idx + fmc * 2 else None
                 
-                # Get bounding box
-                bbox = bboxes[0, i] / scale
+                height = input_height // stride
+                width = input_width // stride
+                key = (height, width, stride)
                 
-                # Get landmarks (5 points)
-                kps = landmarks[0, i].reshape(-1, 2) / scale
+                if key in center_cache:
+                    anchor_centers = center_cache[key]
+                else:
+                    anchor_centers = np.stack(np.mgrid[:height, :width][::-1], axis=-1).astype(np.float32)
+                    anchor_centers = (anchor_centers * stride).reshape((-1, 2))
+                    
+                    if num_anchors > 1:
+                        anchor_centers = np.stack([anchor_centers] * num_anchors, axis=1).reshape((-1, 2))
+                    center_cache[key] = anchor_centers
                 
-                face = create_face_dict(bbox, kps, float(score))
-                faces.append(face)
+                # Reshape predictions
+                scores = scores.reshape((-1, 1))
+                bbox_preds = bbox_preds.reshape((-1, 4))
+                
+                # Decode bboxes
+                pos_inds = np.where(scores >= score_threshold)[0]
+                bboxes = self._distance2bbox(anchor_centers, bbox_preds)
+                bboxes = bboxes[pos_inds]
+                scores = scores[pos_inds]
+                
+                # Decode keypoints if available
+                kpss = None
+                if kps_preds is not None:
+                    kps_preds = kps_preds.reshape((-1, 10))
+                    kpss = self._distance2kps(anchor_centers, kps_preds)
+                    kpss = kpss[pos_inds]
+                
+                scores_list.append(scores)
+                bboxes_list.append(bboxes)
+                if kpss is not None:
+                    kpss_list.append(kpss)
+            
+            # Concatenate all levels
+            if len(scores_list) > 0:
+                scores_all = np.vstack(scores_list)
+                bboxes_all = np.vstack(bboxes_list)
+                kpss_all = np.vstack(kpss_list) if len(kpss_list) > 0 else None
+                
+                # Apply NMS
+                keep_indices = self._nms(bboxes_all, scores_all.flatten(), 0.4)
+                
+                for idx in keep_indices:
+                    bbox = bboxes_all[idx] / scale
+                    score = float(scores_all[idx])
+                    kps = kpss_all[idx].reshape(-1, 2) / scale if kpss_all is not None else np.zeros((5, 2))
+                    
+                    face = create_face_dict(bbox, kps, score)
+                    faces.append(face)
+        
+        except Exception as e:
+            print(f"Error parsing detection output: {e}")
+            import traceback
+            traceback.print_exc()
         
         return faces
+    
+    def _distance2bbox(self, points, distance):
+        """Decode bounding boxes from center points and distances."""
+        x1 = points[:, 0] - distance[:, 0]
+        y1 = points[:, 1] - distance[:, 1]
+        x2 = points[:, 0] + distance[:, 2]
+        y2 = points[:, 1] + distance[:, 3]
+        return np.stack([x1, y1, x2, y2], axis=-1)
+    
+    def _distance2kps(self, points, distance):
+        """Decode keypoints from center points and distances."""
+        preds = []
+        for i in range(0, distance.shape[1], 2):
+            px = points[:, 0] + distance[:, i]
+            py = points[:, 1] + distance[:, i + 1]
+            preds.append(px)
+            preds.append(py)
+        return np.stack(preds, axis=-1)
+    
+    def _nms(self, boxes, scores, threshold):
+        """Non-maximum suppression."""
+        x1 = boxes[:, 0]
+        y1 = boxes[:, 1]
+        x2 = boxes[:, 2]
+        y2 = boxes[:, 3]
+        
+        areas = (x2 - x1 + 1) * (y2 - y1 + 1)
+        order = scores.argsort()[::-1]
+        
+        keep = []
+        while order.size > 0:
+            i = order[0]
+            keep.append(i)
+            
+            xx1 = np.maximum(x1[i], x1[order[1:]])
+            yy1 = np.maximum(y1[i], y1[order[1:]])
+            xx2 = np.minimum(x2[i], x2[order[1:]])
+            yy2 = np.minimum(y2[i], y2[order[1:]])
+            
+            w = np.maximum(0.0, xx2 - xx1 + 1)
+            h = np.maximum(0.0, yy2 - yy1 + 1)
+            inter = w * h
+            
+            ovr = inter / (areas[i] + areas[order[1:]] - inter)
+            
+            inds = np.where(ovr <= threshold)[0]
+            order = order[inds + 1]
+        
+        return keep
     
     def _get_face_embedding(self, image: VisionFrame, face: Face) -> Optional[NDArray]:
         """Extract face embedding for recognition."""
