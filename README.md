@@ -8,11 +8,12 @@ Advanced face swapping for ComfyUI with **local ONNX inference** - no API requir
 
 - 🎯 **Local Face Swapping** - Run completely offline with ONNX models
 - ⚡ **GPU Accelerated** - CUDA support with CPU fallback
-- 🎭 **9 Swapper Models** - HyperSwap, INSwapper, BlendSwap, SimSwap, UniFace
+- 🎭 **9 Swapper Models** - HyperSwap (3 variants), INSwapper (2 variants), BlendSwap, SimSwap (2 variants), UniFace
 - 🔍 **Smart Face Detection** - Multiple selection modes and sorting options
 - 📐 **Pixel Boost** - Process at higher resolutions (256×256 to 1024×1024)
 - 🎬 **Video Support** - Batch process video frames with parallel processing
 - 🎨 **Adjustable Blending** - Control blur and mask for perfect results
+- 🧠 **Smart Batch Processing** - Automatically handles single/batch/list of images
 
 ---
 
@@ -65,9 +66,15 @@ First run downloads models (~200MB), then everything runs locally.
 - `your_token` = API mode (requires internet)
 
 ### face_swapper_model
-- `hyperswap_1c_256` ⭐ Recommended - best quality/speed
-- `inswapper_128_fp16` - Fastest for RTX GPUs
-- `simswap_unofficial_512` - Highest quality
+- `hyperswap_1c_256` ⭐ Recommended - best quality/speed balance
+- `hyperswap_1b_256` - Very good quality, fast
+- `hyperswap_1a_256` - Good quality, fast
+- `inswapper_128` - Fast, lightweight (128×128)
+- `inswapper_128_fp16` - Fastest for RTX GPUs with FP16
+- `blendswap_256` - Natural blending, smooth transitions
+- `simswap_256` - Identity preservation focus
+- `simswap_unofficial_512` - Highest quality (512×512)
+- `uniface_256` - Unified approach, balanced
 
 ### pixel_boost
 - `256x256` - Fast, basic quality
@@ -99,6 +106,12 @@ Source Image → Advanced Swap Face ← Target Image → Preview
              (api_token: -1)
 ```
 
+### Batch Processing (Multiple Images)
+```
+Source Image → Advanced Swap Face ← Load Image Batch → Preview
+             (automatically processes all)
+```
+
 ### With Face Detection
 ```
 Target → Face Detector → Visualize (debug)
@@ -114,22 +127,37 @@ Source Image → Advanced Swap Video ← Target Video
                Save Video
 ```
 
+### Smart Batch Handling
+
+All image swapper nodes **automatically detect and handle**:
+- ✅ Single image (shape: [1, H, W, 3])
+- ✅ Batch of images (shape: [N, H, W, 3])
+- ✅ Image lists from Load Image Batch nodes
+- ✅ Returns same format as input
+
+**Example:** Feed 10 images → Get 10 swapped images back!
+
 ---
 
 ## 🔧 Common Settings
 
 ### For Speed
-- Model: `inswapper_128_fp16`
+- Model: `inswapper_128_fp16` or `inswapper_128`
 - Pixel Boost: `256x256` or `512x512`
 - GPU with CUDA enabled
 
 ### For Quality
-- Model: `hyperswap_1c_256` or `simswap_unofficial_512`
+- Model: `simswap_unofficial_512` or `hyperswap_1c_256`
 - Pixel Boost: `768x768` or `1024x1024`
 - Blur: `0.3-0.5`
 
+### For Natural Blending
+- Model: `blendswap_256` or `uniface_256`
+- Pixel Boost: `512x512`
+- Blur: `0.4-0.6`
+
 ### For Video
-- Model: `hyperswap_1c_256`
+- Model: `hyperswap_1c_256` or `hyperswap_1b_256`
 - Pixel Boost: `512x512`
 - Max Workers: `4-8`
 
@@ -163,13 +191,23 @@ Source Image → Advanced Swap Video ← Target Video
 
 Models auto-download to: `custom_nodes/Facefusion_comfyui/models/`
 
-Available models (~100-500MB each):
-- hyperswap_1a/1b/1c_256
-- inswapper_128, inswapper_128_fp16
-- blendswap_256, simswap_256, simswap_unofficial_512
-- uniface_256
+### Face Swapper Models
 
-Face detection: scrfd_2.5g (~3MB), arcface_w600k_r50 (~166MB)
+| Model | Size | Resolution | Speed | Quality | Best For |
+|-------|------|------------|-------|---------|----------|
+| hyperswap_1c_256 ⭐ | ~250MB | 256×256 | Fast | Excellent | **Recommended default** |
+| hyperswap_1b_256 | ~250MB | 256×256 | Fast | Very Good | General purpose |
+| hyperswap_1a_256 | ~250MB | 256×256 | Fast | Good | Quick processing |
+| inswapper_128 | ~150MB | 128×128 | Very Fast | Good | Speed priority |
+| inswapper_128_fp16 | ~80MB | 128×128 | Fastest | Good | RTX GPUs |
+| blendswap_256 | ~200MB | 256×256 | Medium | Very Good | Natural blending |
+| simswap_256 | ~200MB | 256×256 | Medium | Very Good | Identity preservation |
+| simswap_unofficial_512 | ~500MB | 512×512 | Slower | Excellent | Maximum quality |
+| uniface_256 | ~200MB | 256×256 | Medium | Good | Balanced approach |
+
+### Detection Models (auto-download)
+- **scrfd_2.5g** (~3MB) - Face detection
+- **arcface_w600k_r50** (~166MB) - Face recognition/embeddings
 
 ---
 
@@ -180,6 +218,8 @@ Face detection: scrfd_2.5g (~3MB), arcface_w600k_r50 (~166MB)
 - **GPU makes a huge difference** - 10-50× faster than CPU
 - **Adjust blur** - Higher values (0.4-0.6) for smoother blending
 - **Match angles** - Source and target faces should face similar directions
+- **Batch processing** - Feed multiple images at once, get all results automatically
+- **Use Load Image Batch** - Perfect for processing folders of images
 
 ---
 

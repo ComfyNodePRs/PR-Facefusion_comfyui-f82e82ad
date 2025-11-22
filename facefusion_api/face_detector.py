@@ -64,7 +64,7 @@ class FaceDetector:
             print(f"Error initializing face detector: {e}")
             return False
     
-    def detect_faces(self, image: VisionFrame, score_threshold: float = 0.5) -> List[Face]:
+    def detect_faces(self, image: VisionFrame, score_threshold: float = 0.3) -> List[Face]:
         """Detect faces - simplified to match facefusion implementation."""
         if self.detector_session is None:
             if not self.initialize():
@@ -347,7 +347,7 @@ def get_face_detector() -> FaceDetector:
 
 def detect_faces(
     image: VisionFrame,
-    score_threshold: float = 0.5,
+    score_threshold: float = 0.3,
     sort_order: str = 'large-small'
 ) -> List[Face]:
     """Detect and sort faces in an image."""
@@ -362,7 +362,7 @@ def select_faces(
     position: int = 0,
     reference_face: Optional[Face] = None,
     distance_threshold: float = 0.6,
-    score_threshold: float = 0.5
+    score_threshold: float = 0.3
 ) -> List[Face]:
     """Select faces from target image based on mode."""
     target_faces = detect_faces(target_image, score_threshold)

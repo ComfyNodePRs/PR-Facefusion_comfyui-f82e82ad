@@ -406,7 +406,7 @@ def swap_faces_local(
     face_mask_blur: float = 0.3,
     face_selector_mode: str = 'one',
     face_position: int = 0,
-    score_threshold: float = 0.5
+    score_threshold: float = 0.3
 ) -> VisionFrame:
     """
     Swap faces locally using ONNX models.

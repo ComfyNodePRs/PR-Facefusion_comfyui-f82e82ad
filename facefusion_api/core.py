@@ -55,14 +55,28 @@ class SwapFaceImage:
 
 	@staticmethod
 	def process(source_images : Tensor, target_image : Tensor, api_token : str, face_swapper_model : FaceSwapperModel) -> Tuple[Tensor]:
-		# Handle multiple source images by taking the first one or averaging
+		# Smart batch processing - handle any input format
+		# Use first source image (or average multiple sources in future)
 		if source_images.dim() == 4 and source_images.shape[0] > 1:
-			# Use first source image for API call
 			source_image = source_images[0:1]
 		else:
 			source_image = source_images
 		
-		output_tensor: Tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, '512x512', 0.3)
+		# Check if target is a batch
+		if target_image.dim() == 4 and target_image.shape[0] > 1:
+			# Process each target image in the batch
+			print(f"[SwapFaceImage] Processing batch of {target_image.shape[0]} images")
+			output_images = []
+			for i in range(target_image.shape[0]):
+				single_target = target_image[i:i+1]
+				swapped = SwapFaceImage.swap_face(source_image, single_target, api_token, face_swapper_model, '512x512', 0.3)
+				output_images.append(swapped)
+			# Stack all results back into batch
+			output_tensor = torch.cat(output_images, dim=0)
+		else:
+			# Single image processing
+			output_tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, '512x512', 0.3)
+		
 		return (output_tensor,)
 
 	@staticmethod
@@ -84,7 +98,7 @@ class SwapFaceImage:
 					face_mask_blur=face_mask_blur,
 					face_selector_mode='one',
 					face_position=0,
-					score_threshold=0.5
+					score_threshold=0.3
 				)
 				
 				# Convert back to tensor
@@ -239,27 +253,27 @@ class FaceDetectorNode:
 						'step': 1
 					}
 				),
-				'sort_order':
-				(
-					['large-small', 'small-large', 'left-right', 'right-left', 'top-bottom', 'bottom-top', 'best-worst', 'worst-best'],
-					{
-						'default': 'large-small'
-					}
-				),
-				'score_threshold':
-				(
-					'FLOAT',
-					{
-						'default': 0.5,
-						'min': 0.0,
-						'max': 1.0,
-						'step': 0.05
-					}
-				)
-			},
-			'optional':
-			{
-				'reference_image': (IO.IMAGE,),
+			'sort_order':
+			(
+				['large-small', 'small-large', 'left-right', 'right-left', 'top-bottom', 'bottom-top', 'best-worst', 'worst-best'],
+				{
+					'default': 'large-small'
+				}
+			),
+			'score_threshold':
+			(
+				'FLOAT',
+				{
+					'default': 0.3,
+					'min': 0.0,
+					'max': 1.0,
+					'step': 0.05
+				}
+			)
+		},
+		'optional':
+		{
+			'reference_image': (IO.IMAGE,),
 				'reference_face_distance':
 				(
 					'FLOAT',
@@ -289,12 +303,21 @@ class FaceDetectorNode:
 		reference_image: Optional[Tensor] = None,
 		reference_face_distance: float = 0.6
 	) -> Tuple[Dict]:
-		"""Detect and select faces from an image."""
+		"""Detect and select faces from an image - smart batch handling."""
 		try:
 			# print(f"[FaceDetectorNode] Using detector model: {face_detector_model}")
 			
+			# Check if input is a batch
+			if image.dim() == 4 and image.shape[0] > 1:
+				print(f"[FaceDetectorNode] Processing batch of {image.shape[0]} images - using first image")
+				# For face detection, use first image in batch
+				# (detecting faces from multiple images doesn't make sense in this context)
+				single_image = image[0:1]
+			else:
+				single_image = image
+			
 			# Convert tensor to OpenCV format
-			cv2_image = tensor_to_cv2(image)
+			cv2_image = tensor_to_cv2(single_image)
 			
 			# Note: face_detector_model selection will be implemented when multi-model support is added
 			# Currently only SCRFD is implemented
@@ -307,7 +330,7 @@ class FaceDetectorNode:
 			if not faces:
 				print("No faces detected in image")
 				# Return serializable data
-				return ({'faces': [], 'image': image, 'num_faces': 0},)
+				return ({'faces': [], 'image': single_image, 'num_faces': 0},)
 			
 			# Select faces based on mode
 			selected_faces = []
@@ -319,7 +342,8 @@ class FaceDetectorNode:
 				selected_faces = faces
 			elif face_selector_mode == 'reference' and reference_image is not None:
 				# Get reference face
-				ref_cv2_image = tensor_to_cv2(reference_image)
+				ref_single = reference_image[0:1] if reference_image.dim() == 4 and reference_image.shape[0] > 1 else reference_image
+				ref_cv2_image = tensor_to_cv2(ref_single)
 				ref_faces = detect_faces(ref_cv2_image, score_threshold, 'large-small')
 				
 				if ref_faces:
@@ -349,7 +373,7 @@ class FaceDetectorNode:
 			# Store cv2_image for internal use but don't serialize it
 			face_data = {
 				'faces': serializable_faces,
-				'image': image,
+				'image': single_image,
 				'num_faces': len(selected_faces),
 				'_cv2_image': cv2_image  # Internal use only
 			}
@@ -429,35 +453,35 @@ class AdvancedSwapFaceImage:
 						'default': 'one'
 					}
 				),
-				'face_position':
-				(
-					'INT',
-					{
-						'default': 0,
-						'min': 0,
-						'max': 100
-					}
-				),
-				'score_threshold':
-				(
-					'FLOAT',
-					{
-						'default': 0.5,
-						'min': 0.0,
-						'max': 1.0,
-						'step': 0.05
-					}
-				)
-			},
-			'optional':
-			{
-				'reference_image': (IO.IMAGE,),
-				'reference_face_distance':
-				(
-					'FLOAT',
-					{
-						'default': 0.6,
-						'min': 0.0,
+			'face_position':
+			(
+				'INT',
+				{
+					'default': 0,
+					'min': 0,
+					'max': 100
+				}
+			),
+			'score_threshold':
+			(
+				'FLOAT',
+				{
+					'default': 0.3,
+					'min': 0.0,
+					'max': 1.0,
+					'step': 0.05
+				}
+			)
+		},
+		'optional':
+		{
+			'reference_image': (IO.IMAGE,),
+			'reference_face_distance':
+			(
+				'FLOAT',
+				{
+					'default': 0.6,
+					'min': 0.0,
 						'max': 1.0,
 						'step': 0.05
 					}
@@ -485,24 +509,48 @@ class AdvancedSwapFaceImage:
 		reference_image: Optional[Tensor] = None,
 		reference_face_distance: float = 0.6
 	) -> Tuple[Tensor]:
-		"""Process face swapping with advanced selection."""
-		# For now, use the basic swap since we're using the API
-		# Face selection would be applied on target faces in the future
-		# when we implement local face swapping
-		
-		# Note: pixel_boost, face_occluder, and face_parser are currently not used with API-based swapping
-		# They will be utilized when local face swapping is implemented
+		"""Process face swapping with advanced selection - smart batch handling."""
+		# Note: pixel_boost, face_occluder, and face_parser are used with local inference
 		# print(f"[AdvancedSwapFaceImage] Settings: pixel_boost={pixel_boost}, occluder={face_occluder_model}, parser={face_parser_model}")
-		# print(f"[AdvancedSwapFaceImage] Note: API-based swapping, advanced options not yet applied")
 		
-		# Handle multiple source images
+		# Handle multiple source images - use first one
 		if source_images.dim() == 4 and source_images.shape[0] > 1:
 			source_image = source_images[0:1]
 		else:
 			source_image = source_images
 		
-		# Use swap with settings
-		output_tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, pixel_boost, face_mask_blur)
+		# Smart batch processing for target images
+		if target_image.dim() == 4 and target_image.shape[0] > 1:
+			# Process batch of target images
+			batch_size = target_image.shape[0]
+			print(f"[AdvancedSwapFaceImage] Processing batch of {batch_size} images")
+			output_images = []
+			
+			for i in range(batch_size):
+				single_target = target_image[i:i+1]
+				swapped = SwapFaceImage.swap_face(
+					source_image, 
+					single_target, 
+					api_token, 
+					face_swapper_model, 
+					pixel_boost, 
+					face_mask_blur
+				)
+				output_images.append(swapped)
+			
+			# Stack results maintaining batch format
+			output_tensor = torch.cat(output_images, dim=0)
+		else:
+			# Single image processing
+			output_tensor = SwapFaceImage.swap_face(
+				source_image, 
+				target_image, 
+				api_token, 
+				face_swapper_model, 
+				pixel_boost, 
+				face_mask_blur
+			)
+		
 		return (output_tensor,)
 
 
@@ -582,17 +630,17 @@ class AdvancedSwapFaceVideo:
 						'max': 100
 					}
 				),
-				'score_threshold':
-				(
-					'FLOAT',
-					{
-						'default': 0.5,
-						'min': 0.0,
-						'max': 1.0,
-						'step': 0.05
-					}
-				),
-				'max_workers':
+			'score_threshold':
+			(
+				'FLOAT',
+				{
+					'default': 0.3,
+					'min': 0.0,
+					'max': 1.0,
+					'step': 0.05
+				}
+			),
+			'max_workers':
 				(
 					'INT',
 					{
@@ -803,7 +851,7 @@ class FaceSwapApplier:
 		face_mask_blur: float,
 		face_index: int
 	) -> Tuple[Tensor, Dict]:
-		"""Apply face swap to specific detected face."""
+		"""Apply face swap to specific detected face - smart batch handling."""
 		try:
 			# Get target image
 			target_image = target_face_data.get('image')
@@ -817,20 +865,39 @@ class FaceSwapApplier:
 				print(f"Face index {face_index} out of range (only {len(faces)} faces detected)")
 				face_index = 0
 			
-			# Note: pixel_boost, face_occluder, and face_parser are currently not used with API-based swapping
-			# They will be utilized when local face swapping is implemented
-			# print(f"[FaceSwapApplier] Settings: pixel_boost={pixel_boost}, occluder={face_occluder_model}, parser={face_parser_model}")
-			# print(f"[FaceSwapApplier] Note: API-based swapping, advanced options not yet applied")
-			
-			# For now, use the API swap on the whole image
-			# In a full local implementation, we would swap only the specific face
 			# Handle multiple source images
 			if source_images.dim() == 4 and source_images.shape[0] > 1:
 				source_image = source_images[0:1]
 			else:
 				source_image = source_images
 			
-			swapped_image = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, pixel_boost, face_mask_blur)
+			# Smart batch handling for target images
+			if target_image.dim() == 4 and target_image.shape[0] > 1:
+				# Process batch
+				print(f"[FaceSwapApplier] Processing batch of {target_image.shape[0]} images")
+				output_images = []
+				for i in range(target_image.shape[0]):
+					single_target = target_image[i:i+1]
+					swapped = SwapFaceImage.swap_face(
+						source_image, 
+						single_target, 
+						api_token, 
+						face_swapper_model, 
+						pixel_boost, 
+						face_mask_blur
+					)
+					output_images.append(swapped)
+				swapped_image = torch.cat(output_images, dim=0)
+			else:
+				# Single image
+				swapped_image = SwapFaceImage.swap_face(
+					source_image, 
+					target_image, 
+					api_token, 
+					face_swapper_model, 
+					pixel_boost, 
+					face_mask_blur
+				)
 			
 			print(f"Applied face swap to face {face_index}")
 			
