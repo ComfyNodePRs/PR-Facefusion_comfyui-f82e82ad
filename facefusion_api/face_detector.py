@@ -71,26 +71,27 @@ class FaceDetector:
                 return []
         
         try:
-            print(f"[FaceDetector] Input image shape: {image.shape}, dtype: {image.dtype}")
-            print(f"[FaceDetector] Score threshold: {score_threshold}")
+            # Debug logging (commented out for cleaner output)
+            # print(f"[FaceDetector] Input image shape: {image.shape}, dtype: {image.dtype}")
+            # print(f"[FaceDetector] Score threshold: {score_threshold}")
             
             # Prepare input - matching facefusion's approach
             detect_frame = self._prepare_detect_frame(image)
-            print(f"[FaceDetector] Prepared frame shape: {detect_frame.shape}")
+            # print(f"[FaceDetector] Prepared frame shape: {detect_frame.shape}")
             
             detect_frame = self._normalize_detect_frame(detect_frame)
-            print(f"[FaceDetector] Normalized frame shape: {detect_frame.shape}, range: [{detect_frame.min():.3f}, {detect_frame.max():.3f}]")
+            # print(f"[FaceDetector] Normalized frame shape: {detect_frame.shape}, range: [{detect_frame.min():.3f}, {detect_frame.max():.3f}]")
             
             # Run detection
             detection = self.detector_session.run(None, {'input': detect_frame})
-            print(f"[FaceDetector] Detection outputs: {len(detection)} arrays, shapes: {[d.shape for d in detection]}")
+            # print(f"[FaceDetector] Detection outputs: {len(detection)} arrays, shapes: {[d.shape for d in detection]}")
             
             # Parse results - matching facefusion's approach
             bboxes, scores, landmarks = self._parse_scrfd_detection(
                 detection, image, score_threshold
             )
             
-            print(f"[FaceDetector] Found {len(bboxes)} faces with scores: {scores}")
+            # print(f"[FaceDetector] Found {len(bboxes)} faces with scores: {scores}")
             
             # Create face dictionaries
             faces = []
@@ -172,15 +173,15 @@ class FaceDetector:
             bbox_raw = detection[idx + feature_map_channel]
             landmark_raw = detection[idx + feature_map_channel * 2]
             
-            # Debug: show max score for each stride
-            max_score = scores_raw.max() if scores_raw.size > 0 else 0
-            print(f"[FaceDetector] Stride {feature_stride}: max_score={max_score:.4f}, threshold={score_threshold:.4f}")
+            # Debug: show max score for each stride (commented out for cleaner output)
+            # max_score = scores_raw.max() if scores_raw.size > 0 else 0
+            # print(f"[FaceDetector] Stride {feature_stride}: max_score={max_score:.4f}, threshold={score_threshold:.4f}")
             
             # Filter by score threshold
             keep_indices = np.where(scores_raw >= score_threshold)[0]
             
             if len(keep_indices) > 0:
-                print(f"[FaceDetector] Stride {feature_stride}: {len(keep_indices)} faces above threshold")
+                # print(f"[FaceDetector] Stride {feature_stride}: {len(keep_indices)} faces above threshold")
                 stride_height = detect_height // feature_stride
                 stride_width = detect_width // feature_stride
                 
