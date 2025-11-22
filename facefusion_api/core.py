@@ -62,11 +62,11 @@ class SwapFaceImage:
 		else:
 			source_image = source_images
 		
-		output_tensor: Tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, '512x512')
+		output_tensor: Tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, '512x512', 0.3)
 		return (output_tensor,)
 
 	@staticmethod
-	def swap_face(source_tensor : Tensor, target_tensor : Tensor, api_token : str, face_swapper_model : FaceSwapperModel, pixel_boost: str = '512x512') -> Tensor:
+	def swap_face(source_tensor : Tensor, target_tensor : Tensor, api_token : str, face_swapper_model : FaceSwapperModel, pixel_boost: str = '512x512', face_mask_blur: float = 0.3) -> Tensor:
 		# Check if using local inference
 		if api_token == '-1':
 			# print("[SwapFaceImage] Using local inference")
@@ -81,6 +81,7 @@ class SwapFaceImage:
 					target_image=target_cv2,
 					model_name=face_swapper_model,
 					pixel_boost=pixel_boost,
+					face_mask_blur=face_mask_blur,
 					face_selector_mode='one',
 					face_position=0,
 					score_threshold=0.5
@@ -411,6 +412,16 @@ class AdvancedSwapFaceImage:
 						'default': 'bisenet_resnet_34'
 					}
 				),
+				'face_mask_blur':
+				(
+					'FLOAT',
+					{
+						'default': 0.3,
+						'min': 0.0,
+						'max': 1.0,
+						'step': 0.05
+					}
+				),
 				'face_selector_mode':
 				(
 					['one', 'many', 'reference'],
@@ -467,6 +478,7 @@ class AdvancedSwapFaceImage:
 		pixel_boost: str,
 		face_occluder_model: str,
 		face_parser_model: str,
+		face_mask_blur: float,
 		face_selector_mode: str,
 		face_position: int,
 		score_threshold: float,
@@ -489,8 +501,8 @@ class AdvancedSwapFaceImage:
 		else:
 			source_image = source_images
 		
-		# Use swap with pixel boost setting
-		output_tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, pixel_boost)
+		# Use swap with settings
+		output_tensor = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, pixel_boost, face_mask_blur)
 		return (output_tensor,)
 
 
@@ -542,6 +554,16 @@ class AdvancedSwapFaceVideo:
 					['bisenet_resnet_18', 'bisenet_resnet_34'],
 					{
 						'default': 'bisenet_resnet_34'
+					}
+				),
+				'face_mask_blur':
+				(
+					'FLOAT',
+					{
+						'default': 0.3,
+						'min': 0.0,
+						'max': 1.0,
+						'step': 0.05
 					}
 				),
 				'face_selector_mode':
@@ -609,6 +631,7 @@ class AdvancedSwapFaceVideo:
 		pixel_boost: str,
 		face_occluder_model: str,
 		face_parser_model: str,
+		face_mask_blur: float,
 		face_selector_mode: str,
 		face_position: int,
 		score_threshold: float,
@@ -635,7 +658,9 @@ class AdvancedSwapFaceVideo:
 			SwapFaceImage.swap_face,
 			source_image,
 			api_token = api_token,
-			face_swapper_model = face_swapper_model
+			face_swapper_model = face_swapper_model,
+			pixel_boost = pixel_boost,
+			face_mask_blur = face_mask_blur
 		)
 
 		with ThreadPoolExecutor(max_workers = max_workers) as executor:
@@ -738,6 +763,16 @@ class FaceSwapApplier:
 						'default': 'bisenet_resnet_34'
 					}
 				),
+				'face_mask_blur':
+				(
+					'FLOAT',
+					{
+						'default': 0.3,
+						'min': 0.0,
+						'max': 1.0,
+						'step': 0.05
+					}
+				),
 				'face_index':
 				(
 					'INT',
@@ -765,6 +800,7 @@ class FaceSwapApplier:
 		pixel_boost: str,
 		face_occluder_model: str,
 		face_parser_model: str,
+		face_mask_blur: float,
 		face_index: int
 	) -> Tuple[Tensor, Dict]:
 		"""Apply face swap to specific detected face."""
@@ -794,7 +830,7 @@ class FaceSwapApplier:
 			else:
 				source_image = source_images
 			
-			swapped_image = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, pixel_boost)
+			swapped_image = SwapFaceImage.swap_face(source_image, target_image, api_token, face_swapper_model, pixel_boost, face_mask_blur)
 			
 			print(f"Applied face swap to face {face_index}")
 			

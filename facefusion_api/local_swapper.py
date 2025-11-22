@@ -119,7 +119,8 @@ class LocalFaceSwapper:
         source_face: Face,
         target_face: Face,
         target_image: VisionFrame,
-        pixel_boost: str = '512x512'
+        pixel_boost: str = '512x512',
+        face_mask_blur: float = 0.3
     ) -> VisionFrame:
         """Swap a single face in the target image."""
         if self.model_session is None:
@@ -139,7 +140,7 @@ class LocalFaceSwapper:
             # Calculate pixel boost factor
             pixel_boost_total = pixel_boost_size[0] // model_size[0]
             
-            # print(f"[LocalFaceSwapper] Swapping face with pixel_boost={pixel_boost} (factor={pixel_boost_total}x)")
+            # print(f"[LocalFaceSwapper] Swapping face with pixel_boost={pixel_boost} (factor={pixel_boost_total}x), blur={face_mask_blur}")
             
             # Warp target face to pixel boost size
             crop_frame, affine_matrix = self._warp_face(
@@ -177,8 +178,8 @@ class LocalFaceSwapper:
             else:
                 crop_frame = swapped_patches[0]
             
-            # Create simple box mask for blending
-            mask = self._create_box_mask(crop_frame.shape[:2])
+            # Create box mask for blending with blur
+            mask = self._create_box_mask(crop_frame.shape[:2], face_mask_blur)
             
             # Paste back into original image
             result = self._paste_back(target_image, crop_frame, mask, affine_matrix)
@@ -280,16 +281,31 @@ class LocalFaceSwapper:
         
         return result
     
-    def _create_box_mask(self, size: Tuple[int, int], blur: float = 0.3, padding: Tuple[int, int, int, int] = (0, 0, 0, 0)) -> NDArray:
-        """Create a simple box mask for blending."""
+    def _create_box_mask(self, size: Tuple[int, int], face_mask_blur: float = 0.3, padding: Tuple[int, int, int, int] = (0, 0, 0, 0)) -> NDArray:
+        """Create a box mask for blending with blur (matching facefusion implementation)."""
         height, width = size
+        
+        # Calculate blur amount based on mask size (following facefusion formula)
+        blur_amount = int(width * 0.5 * face_mask_blur)
+        blur_area = max(blur_amount // 2, 1)
+        
+        # Create base mask
         mask = np.ones((height, width), dtype=np.float32)
         
-        # Apply blur
-        if blur > 0:
-            blur_amount = int(min(height, width) * blur)
-            if blur_amount > 0:
-                mask = cv2.GaussianBlur(mask, (blur_amount * 2 + 1, blur_amount * 2 + 1), 0)
+        # Apply padding to mask edges (create fade zones)
+        if blur_area > 0:
+            # Top
+            mask[:blur_area, :] = 0
+            # Bottom
+            mask[-blur_area:, :] = 0
+            # Left
+            mask[:, :blur_area] = 0
+            # Right
+            mask[:, -blur_area:] = 0
+        
+        # Apply Gaussian blur for smooth blending
+        if blur_amount > 0:
+            mask = cv2.GaussianBlur(mask, (0, 0), blur_amount * 0.25)
         
         return mask
     
@@ -387,6 +403,7 @@ def swap_faces_local(
     target_image: VisionFrame,
     model_name: str = 'hyperswap_1c_256',
     pixel_boost: str = '512x512',
+    face_mask_blur: float = 0.3,
     face_selector_mode: str = 'one',
     face_position: int = 0,
     score_threshold: float = 0.5
@@ -398,7 +415,8 @@ def swap_faces_local(
         source_image: Source face image
         target_image: Target image to swap faces in
         model_name: Face swapper model to use
-        pixel_boost: Resolution for pixel boost
+        pixel_boost: Resolution for pixel boost (256x256, 512x512, 768x768, 1024x1024)
+        face_mask_blur: Blur amount for mask blending (0.0-1.0, default 0.3)
         face_selector_mode: How to select faces ('one', 'many')
         face_position: Which face to use from source
         score_threshold: Minimum detection confidence
@@ -436,12 +454,12 @@ def swap_faces_local(
         # Swap all faces
         for i, target_face in enumerate(target_faces):
             # print(f"[LocalSwap] Swapping face {i+1}/{len(target_faces)}")
-            result = swapper.swap_face(source_face, target_face, result, pixel_boost)
+            result = swapper.swap_face(source_face, target_face, result, pixel_boost, face_mask_blur)
     else:
         # Swap one face
         target_face = target_faces[min(face_position, len(target_faces) - 1)]
         # print(f"[LocalSwap] Swapping target face at position {face_position}")
-        result = swapper.swap_face(source_face, target_face, result, pixel_boost)
+        result = swapper.swap_face(source_face, target_face, result, pixel_boost, face_mask_blur)
     
     # print("[LocalSwap] Face swap completed")
     return result
