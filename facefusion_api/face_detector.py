@@ -71,17 +71,26 @@ class FaceDetector:
                 return []
         
         try:
+            print(f"[FaceDetector] Input image shape: {image.shape}, dtype: {image.dtype}")
+            print(f"[FaceDetector] Score threshold: {score_threshold}")
+            
             # Prepare input - matching facefusion's approach
             detect_frame = self._prepare_detect_frame(image)
+            print(f"[FaceDetector] Prepared frame shape: {detect_frame.shape}")
+            
             detect_frame = self._normalize_detect_frame(detect_frame)
+            print(f"[FaceDetector] Normalized frame shape: {detect_frame.shape}, range: [{detect_frame.min():.3f}, {detect_frame.max():.3f}]")
             
             # Run detection
-            detection = self.detector_session.run(None, {'input': detect_frame})[0]
+            detection = self.detector_session.run(None, {'input': detect_frame})
+            print(f"[FaceDetector] Detection outputs: {len(detection)} arrays, shapes: {[d.shape for d in detection]}")
             
             # Parse results - matching facefusion's approach
             bboxes, scores, landmarks = self._parse_scrfd_detection(
                 detection, image, score_threshold
             )
+            
+            print(f"[FaceDetector] Found {len(bboxes)} faces with scores: {scores}")
             
             # Create face dictionaries
             faces = []
@@ -125,8 +134,8 @@ class FaceDetector:
     def _normalize_detect_frame(self, frame: VisionFrame) -> NDArray:
         """Normalize frame for detection - match facefusion's [-1, 1] range."""
         normalized = frame.astype(np.float32)
-        # Normalize to [-1, 1] range (facefusion uses this)
-        normalized = (normalized - 127.5) / 127.5
+        # Normalize to [-1, 1] range (facefusion uses 128.0 NOT 127.5!)
+        normalized = (normalized - 127.5) / 128.0
         # Transpose to CHW format
         normalized = np.transpose(normalized, (2, 0, 1))
         normalized = np.expand_dims(normalized, 0)
@@ -163,10 +172,15 @@ class FaceDetector:
             bbox_raw = detection[idx + feature_map_channel]
             landmark_raw = detection[idx + feature_map_channel * 2]
             
+            # Debug: show max score for each stride
+            max_score = scores_raw.max() if scores_raw.size > 0 else 0
+            print(f"[FaceDetector] Stride {feature_stride}: max_score={max_score:.4f}, threshold={score_threshold:.4f}")
+            
             # Filter by score threshold
             keep_indices = np.where(scores_raw >= score_threshold)[0]
             
             if len(keep_indices) > 0:
+                print(f"[FaceDetector] Stride {feature_stride}: {len(keep_indices)} faces above threshold")
                 stride_height = detect_height // feature_stride
                 stride_width = detect_width // feature_stride
                 

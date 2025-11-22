@@ -183,6 +183,13 @@ class FaceDetectorNode:
 			'required':
 			{
 				'image': (IO.IMAGE,),
+				'face_detector_model':
+				(
+					['scrfd', 'retinaface', 'yolo_face', 'yunet', 'many'],
+					{
+						'default': 'scrfd'
+					}
+				),
 				'face_selector_mode':
 				(
 					['one', 'many', 'reference'],
@@ -242,6 +249,7 @@ class FaceDetectorNode:
 	def detect(
 		self,
 		image: Tensor,
+		face_detector_model: str,
 		face_selector_mode: str,
 		face_position: int,
 		sort_order: str,
@@ -251,8 +259,15 @@ class FaceDetectorNode:
 	) -> Tuple[Dict]:
 		"""Detect and select faces from an image."""
 		try:
+			print(f"[FaceDetectorNode] Using detector model: {face_detector_model}")
+			
 			# Convert tensor to OpenCV format
 			cv2_image = tensor_to_cv2(image)
+			
+			# Note: face_detector_model selection will be implemented when multi-model support is added
+			# Currently only SCRFD is implemented
+			if face_detector_model != 'scrfd':
+				print(f"[FaceDetectorNode] Warning: Only 'scrfd' is currently implemented. Using SCRFD.")
 			
 			# Detect faces with sorting
 			faces = detect_faces(cv2_image, score_threshold, sort_order)
@@ -344,6 +359,27 @@ class AdvancedSwapFaceImage:
 						'default': 'hyperswap_1c_256'
 					}
 				),
+				'pixel_boost':
+				(
+					['256x256', '512x512', '768x768', '1024x1024'],
+					{
+						'default': '512x512'
+					}
+				),
+				'face_occluder_model':
+				(
+					['xseg_1', 'xseg_2', 'xseg_3', 'many'],
+					{
+						'default': 'xseg_1'
+					}
+				),
+				'face_parser_model':
+				(
+					['bisenet_resnet_18', 'bisenet_resnet_34'],
+					{
+						'default': 'bisenet_resnet_34'
+					}
+				),
 				'face_selector_mode':
 				(
 					['one', 'many', 'reference'],
@@ -397,6 +433,9 @@ class AdvancedSwapFaceImage:
 		target_image: Tensor,
 		api_token: str,
 		face_swapper_model: FaceSwapperModel,
+		pixel_boost: str,
+		face_occluder_model: str,
+		face_parser_model: str,
 		face_selector_mode: str,
 		face_position: int,
 		score_threshold: float,
@@ -407,6 +446,11 @@ class AdvancedSwapFaceImage:
 		# For now, use the basic swap since we're using the API
 		# Face selection would be applied on target faces in the future
 		# when we implement local face swapping
+		
+		# Note: pixel_boost, face_occluder, and face_parser are currently not used with API-based swapping
+		# They will be utilized when local face swapping is implemented
+		print(f"[AdvancedSwapFaceImage] Settings: pixel_boost={pixel_boost}, occluder={face_occluder_model}, parser={face_parser_model}")
+		print(f"[AdvancedSwapFaceImage] Note: API-based swapping, advanced options not yet applied")
 		
 		# Handle multiple source images
 		if source_images.dim() == 4 and source_images.shape[0] > 1:
@@ -446,6 +490,27 @@ class AdvancedSwapFaceVideo:
 					],
 					{
 						'default': 'hyperswap_1a_256'
+					}
+				),
+				'pixel_boost':
+				(
+					['256x256', '512x512', '768x768', '1024x1024'],
+					{
+						'default': '512x512'
+					}
+				),
+				'face_occluder_model':
+				(
+					['xseg_1', 'xseg_2', 'xseg_3', 'many'],
+					{
+						'default': 'xseg_1'
+					}
+				),
+				'face_parser_model':
+				(
+					['bisenet_resnet_18', 'bisenet_resnet_34'],
+					{
+						'default': 'bisenet_resnet_34'
 					}
 				),
 				'face_selector_mode':
@@ -510,6 +575,9 @@ class AdvancedSwapFaceVideo:
 		target_video: VideoFromComponents,
 		api_token: str,
 		face_swapper_model: FaceSwapperModel,
+		pixel_boost: str,
+		face_occluder_model: str,
+		face_parser_model: str,
 		face_selector_mode: str,
 		face_position: int,
 		score_threshold: float,
@@ -518,6 +586,11 @@ class AdvancedSwapFaceVideo:
 		reference_face_distance: float = 0.6
 	) -> Tuple[VideoFromComponents]:
 		"""Process video face swapping with advanced selection."""
+		# Note: pixel_boost, face_occluder, and face_parser are currently not used with API-based swapping
+		# They will be utilized when local face swapping is implemented
+		print(f"[AdvancedSwapFaceVideo] Settings: pixel_boost={pixel_boost}, occluder={face_occluder_model}, parser={face_parser_model}")
+		print(f"[AdvancedSwapFaceVideo] Note: API-based swapping, advanced options not yet applied")
+		
 		# Handle multiple source images
 		if source_images.dim() == 4 and source_images.shape[0] > 1:
 			source_image = source_images[0:1]
@@ -550,7 +623,7 @@ class AdvancedSwapFaceVideo:
 
 
 class PixelBoostNode:
-	"""Node for enhancing swapped faces using pixel boost."""
+	"""Node for setting pixel boost resolution (for local face swapping)."""
 	
 	@classmethod
 	def INPUT_TYPES(s) -> InputTypes:
@@ -561,25 +634,27 @@ class PixelBoostNode:
 				'image': (IO.IMAGE,),
 				'pixel_boost':
 				(
-					['1x', '2x', '4x'],
+					['256x256', '512x512', '768x768', '1024x1024'],
 					{
-						'default': '1x'
+						'default': '512x512'
 					}
 				)
 			}
 		}
 	
-	RETURN_TYPES = (IO.IMAGE,)
+	RETURN_TYPES = (IO.IMAGE, 'STRING')
+	RETURN_NAMES = ('image', 'pixel_boost_setting')
 	FUNCTION = 'process'
 	CATEGORY = 'FaceFusion'
 	
-	def process(self, image: Tensor, pixel_boost: str) -> Tuple[Tensor]:
-		"""Apply pixel boost enhancement to image."""
-		# For API-based workflow, pixel boost would need to be integrated differently
-		# For now, return the image as-is
-		# This would be fully implemented with local face swapping
-		print(f"PixelBoost: {pixel_boost} (currently API-based, enhancement applied server-side)")
-		return (image,)
+	def process(self, image: Tensor, pixel_boost: str) -> Tuple[Tensor, str]:
+		"""Pass through image and pixel boost setting."""
+		# This node serves as a configuration node for pixel boost settings
+		# The actual pixel boost processing happens in the face swapping nodes
+		# For API-based workflow, this setting is informational only
+		print(f"[PixelBoostNode] Setting: {pixel_boost}")
+		print(f"[PixelBoostNode] Note: Full pixel boost will be available with local face swapping")
+		return (image, pixel_boost)
 
 
 class FaceSwapApplier:
@@ -611,6 +686,27 @@ class FaceSwapApplier:
 						'default': 'hyperswap_1c_256'
 					}
 				),
+				'pixel_boost':
+				(
+					['256x256', '512x512', '768x768', '1024x1024'],
+					{
+						'default': '512x512'
+					}
+				),
+				'face_occluder_model':
+				(
+					['xseg_1', 'xseg_2', 'xseg_3', 'many'],
+					{
+						'default': 'xseg_1'
+					}
+				),
+				'face_parser_model':
+				(
+					['bisenet_resnet_18', 'bisenet_resnet_34'],
+					{
+						'default': 'bisenet_resnet_34'
+					}
+				),
 				'face_index':
 				(
 					'INT',
@@ -635,6 +731,9 @@ class FaceSwapApplier:
 		target_face_data: Dict,
 		api_token: str,
 		face_swapper_model: FaceSwapperModel,
+		pixel_boost: str,
+		face_occluder_model: str,
+		face_parser_model: str,
 		face_index: int
 	) -> Tuple[Tensor, Dict]:
 		"""Apply face swap to specific detected face."""
@@ -650,6 +749,11 @@ class FaceSwapApplier:
 			if face_index >= len(faces):
 				print(f"Face index {face_index} out of range (only {len(faces)} faces detected)")
 				face_index = 0
+			
+			# Note: pixel_boost, face_occluder, and face_parser are currently not used with API-based swapping
+			# They will be utilized when local face swapping is implemented
+			print(f"[FaceSwapApplier] Settings: pixel_boost={pixel_boost}, occluder={face_occluder_model}, parser={face_parser_model}")
+			print(f"[FaceSwapApplier] Note: API-based swapping, advanced options not yet applied")
 			
 			# For now, use the API swap on the whole image
 			# In a full local implementation, we would swap only the specific face
