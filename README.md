@@ -8,7 +8,7 @@ Advanced face swapping for ComfyUI with **local ONNX inference** - no API requir
 
 - 🎯 **Local Face Swapping** - Run completely offline with ONNX models
 - ⚡ **GPU Accelerated** - CUDA support with CPU fallback
-- 🎭 **9 Swapper Models** - HyperSwap (3 variants), INSwapper (2 variants), BlendSwap, SimSwap (2 variants), UniFace
+- 🎭 **9 Swapper Models** - HyperSwap, INSwapper, BlendSwap, SimSwap, UniFace
 - 🔍 **Smart Face Detection** - Multiple selection modes and sorting options
 - 📐 **Pixel Boost** - Process at higher resolutions (256×256 to 1024×1024)
 - 🎬 **Video Support** - Batch process video frames with parallel processing
@@ -66,15 +66,9 @@ First run downloads models (~200MB), then everything runs locally.
 - `your_token` = API mode (requires internet)
 
 ### face_swapper_model
-- `hyperswap_1c_256` ⭐ Recommended - best quality/speed balance
-- `hyperswap_1b_256` - Very good quality, fast
-- `hyperswap_1a_256` - Good quality, fast
-- `inswapper_128` - Fast, lightweight (128×128)
-- `inswapper_128_fp16` - Fastest for RTX GPUs with FP16
-- `blendswap_256` - Natural blending, smooth transitions
-- `simswap_256` - Identity preservation focus
-- `simswap_unofficial_512` - Highest quality (512×512)
-- `uniface_256` - Unified approach, balanced
+- `hyperswap_1c_256` ⭐ Recommended - best quality/speed
+- `inswapper_128_fp16` - Fastest for RTX GPUs
+- `simswap_unofficial_512` - Highest quality
 
 ### pixel_boost
 - `256x256` - Fast, basic quality
@@ -142,22 +136,17 @@ All image swapper nodes **automatically detect and handle**:
 ## 🔧 Common Settings
 
 ### For Speed
-- Model: `inswapper_128_fp16` or `inswapper_128`
+- Model: `inswapper_128_fp16`
 - Pixel Boost: `256x256` or `512x512`
 - GPU with CUDA enabled
 
 ### For Quality
-- Model: `simswap_unofficial_512` or `hyperswap_1c_256`
+- Model: `hyperswap_1c_256` or `simswap_unofficial_512`
 - Pixel Boost: `768x768` or `1024x1024`
 - Blur: `0.3-0.5`
 
-### For Natural Blending
-- Model: `blendswap_256` or `uniface_256`
-- Pixel Boost: `512x512`
-- Blur: `0.4-0.6`
-
 ### For Video
-- Model: `hyperswap_1c_256` or `hyperswap_1b_256`
+- Model: `hyperswap_1c_256`
 - Pixel Boost: `512x512`
 - Max Workers: `4-8`
 
@@ -191,23 +180,13 @@ All image swapper nodes **automatically detect and handle**:
 
 Models auto-download to: `custom_nodes/Facefusion_comfyui/models/`
 
-### Face Swapper Models
+Available models (~100-500MB each):
+- hyperswap_1a/1b/1c_256
+- inswapper_128, inswapper_128_fp16
+- blendswap_256, simswap_256, simswap_unofficial_512
+- uniface_256
 
-| Model | Size | Resolution | Speed | Quality | Best For |
-|-------|------|------------|-------|---------|----------|
-| hyperswap_1c_256 ⭐ | ~250MB | 256×256 | Fast | Excellent | **Recommended default** |
-| hyperswap_1b_256 | ~250MB | 256×256 | Fast | Very Good | General purpose |
-| hyperswap_1a_256 | ~250MB | 256×256 | Fast | Good | Quick processing |
-| inswapper_128 | ~150MB | 128×128 | Very Fast | Good | Speed priority |
-| inswapper_128_fp16 | ~80MB | 128×128 | Fastest | Good | RTX GPUs |
-| blendswap_256 | ~200MB | 256×256 | Medium | Very Good | Natural blending |
-| simswap_256 | ~200MB | 256×256 | Medium | Very Good | Identity preservation |
-| simswap_unofficial_512 | ~500MB | 512×512 | Slower | Excellent | Maximum quality |
-| uniface_256 | ~200MB | 256×256 | Medium | Good | Balanced approach |
-
-### Detection Models (auto-download)
-- **scrfd_2.5g** (~3MB) - Face detection
-- **arcface_w600k_r50** (~166MB) - Face recognition/embeddings
+Face detection: scrfd_2.5g (~3MB), arcface_w600k_r50 (~166MB)
 
 ---
 
